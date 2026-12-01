@@ -112,6 +112,18 @@ class TestAppMentioned:
 
         assert "Mention me" in client.chat_postMessage.call_args.kwargs["text"]
 
+    async def test_mention_with_only_a_file_names_it(self, client, context):
+        session_store.put(CodeChannelSession(channel_id="C_CODE"))
+
+        with patch(
+            "agent.turns.start_run", return_value=RunOutcome(history=[])
+        ) as start_run:
+            await self.mention(
+                client, context, "", files=[{"id": "F123", "name": "trace.png"}]
+            )
+
+        assert start_run.call_args.args[1] == "<@U123>: (attachment: trace.png)"
+
     async def test_failed_turn_in_a_code_channel_warns_top_level(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
 

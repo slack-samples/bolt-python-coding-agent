@@ -38,6 +38,25 @@ class TestMessage:
 
         start_run.assert_not_called()
 
+    async def test_file_shared_in_a_code_channel_runs_a_turn(self, client, context):
+        session_store.put(CodeChannelSession(channel_id="C_CODE"))
+
+        with patch(
+            "agent.turns.start_run", return_value=RunOutcome(history=[])
+        ) as start_run:
+            await self.send(
+                client,
+                context,
+                "why does this fail?",
+                subtype="file_share",
+                files=[{"id": "F123", "name": "trace.png"}],
+            )
+
+        assert (
+            start_run.call_args.args[1]
+            == "<@U123>: why does this fail?\n(attachment: trace.png)"
+        )
+
     async def test_messages_during_a_turn_run_together_next(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
         texts = []
