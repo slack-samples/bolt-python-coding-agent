@@ -13,11 +13,15 @@ async def handle_message(
     for bigger work. In a code channel the people in it are talking to the agent
     directly, so every message is a turn. Messages anywhere else are left alone.
     """
-    # Ignore edits, joins, or bot posts.
-    if event.get("subtype") or event.get("bot_id"):
+    # Ignore edits, joins, or bot posts, but not shared files.
+    if event.get("subtype") not in (None, "file_share") or event.get("bot_id"):
         return
     mention = f"<@{context.bot_user_id}>"
+    files = event.get("files", [])
     text = event.get("text", "").strip()
+    if files:
+        names = ", ".join(file.get("name") or file["id"] for file in files)
+        text = f"{text}\n(attachment: {names})".strip()
     channel_id = context.channel_id
 
     if event.get("channel_type") == "im":
