@@ -57,6 +57,45 @@ class TestMessage:
             == "<@U123>: why does this fail?\n(attachment: trace.png)"
         )
 
+    async def test_file_shared_without_text_names_it(self, client, context):
+        session_store.put(CodeChannelSession(channel_id="C_CODE"))
+
+        with patch(
+            "agent.turns.start_run", return_value=RunOutcome(history=[])
+        ) as start_run:
+            await self.send(
+                client,
+                context,
+                "",
+                subtype="file_share",
+                files=[{"id": "F123", "name": "trace.png"}],
+            )
+
+        assert start_run.call_args.args[1] == "<@U123>: (attachment: trace.png)"
+
+    async def test_edited_message_runs_no_turn(self, client, context):
+        session_store.put(CodeChannelSession(channel_id="C_CODE"))
+
+        with patch("agent.turns.start_run") as start_run:
+            await self.send(client, context, "keep going", subtype="message_changed")
+
+        start_run.assert_not_called()
+
+    async def test_file_shared_by_an_app_runs_no_turn(self, client, context):
+        session_store.put(CodeChannelSession(channel_id="C_CODE"))
+
+        with patch("agent.turns.start_run") as start_run:
+            await self.send(
+                client,
+                context,
+                "",
+                subtype="file_share",
+                bot_id="B123",
+                files=[{"id": "F123", "name": "trace.png"}],
+            )
+
+        start_run.assert_not_called()
+
     async def test_messages_during_a_turn_run_together_next(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
         texts = []
