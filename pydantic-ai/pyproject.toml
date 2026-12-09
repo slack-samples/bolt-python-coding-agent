@@ -7,7 +7,7 @@ dependencies = [
     "pydantic-ai-slim[anthropic,openai]==2.77.0",
     "python-dotenv==1.2.4",
     "slack-bolt==1.31.1",
-    "slack-cli-hooks==0.3.0",
+    "slack-cli-hooks==0.4.0",
     "slack-sdk==3.50.0",
 ]
 
