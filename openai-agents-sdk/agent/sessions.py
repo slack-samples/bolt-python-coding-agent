@@ -18,6 +18,14 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 
 @dataclass
+class InboxMessage:
+    """A message waiting for the next turn: its text, starting with who sent it, and the files shared with it."""
+
+    text: str
+    files: list[dict] = field(default_factory=list)
+
+
+@dataclass
 class CodeChannelSession:
     """Per-code-channel working state."""
 
@@ -33,8 +41,8 @@ class CodeChannelSession:
     base_commit: str | None = None
     plan_canvas_id: str | None = None
     history: list = field(default_factory=list)
-    # Messages waiting for the next turn, each starting with who sent it.
-    inbox: list[str] = field(default_factory=list)
+    # Messages waiting for the next turn.
+    inbox: list[InboxMessage] = field(default_factory=list)
     # Set by the native stop button, or when the session is discarded. Checked
     # before posting and before every tool call so a stopped session goes quiet;
     # cleared when the user starts a new turn.

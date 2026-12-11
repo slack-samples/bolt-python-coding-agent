@@ -1,4 +1,4 @@
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from agents import set_tracing_disabled
@@ -28,6 +28,7 @@ def forget_sessions():
 def client() -> Mock:
     """A Slack client whose methods match the real one's, so a wrong call fails."""
     client = Mock(AsyncWebClient)
+    client.token = "xoxb-example"
     client.chat_postMessage.return_value = {"ts": "8.8"}
     return client
 
@@ -57,3 +58,12 @@ def code_channel_info(origin_channel_id: str = "C_ORIGIN", origin_ts: str = "1.1
             }
         }
     }
+
+
+def file_download(body: bytes, status: int = 200) -> MagicMock:
+    """A response to downloading a file from Slack, for patching `aiohttp.ClientSession.get`."""
+    response = MagicMock()
+    response.status = status
+    response.read = AsyncMock(return_value=body)
+    response.__aenter__.return_value = response
+    return response
