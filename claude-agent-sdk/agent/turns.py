@@ -8,7 +8,7 @@ other two return a `RunOutcome`. It passes `outcome.paused` back to
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 
 from slack_sdk.errors import SlackApiError
@@ -23,8 +23,15 @@ from slack_sdk.web.async_client import AsyncWebClient
 from agent.agent import resume_run, run_request, start_run
 from agent.approvals import PendingApproval, pending_store
 from agent.context import origin_context, recent_context, thread_context
+from agent.files import SharedMedia, read_files
 from agent.outcome import RunOutcome
-from agent.sessions import AgentDeps, CodeChannelSession, RequestDeps, session_store
+from agent.sessions import (
+    AgentDeps,
+    CodeChannelSession,
+    InboxMessage,
+    RequestDeps,
+    session_store,
+)
 from agent.workspace import clip
 
 logger = logging.getLogger(__name__)
@@ -180,6 +187,19 @@ async def _run(deps: AgentDeps, run: Callable[[], Awaitable[RunOutcome]]) -> boo
         return False
 
 
+async def _start_turn(
+    deps: AgentDeps, history: list, origin: str, messages: list[InboxMessage]
+) -> RunOutcome:
+    """Start a turn with the messages waiting for it, after reading the files shared with them."""
+    texts = [origin] if origin else []
+    media: list[SharedMedia] = []
+    for message in messages:
+        shared = await read_files(deps.client.token, message.files)
+        texts.append("\n\n".join(filter(None, [message.text, shared.text])))
+        media.extend(shared.media)
+    return await start_run(history, "\n\n".join(texts), deps, media)
+
+
 async def _run_inbox(client: AsyncWebClient, session: CodeChannelSession) -> None:
     """Run turns until the inbox is empty or a turn pauses on an approval."""
     while session.inbox and not session.archived:
@@ -187,16 +207,18 @@ async def _run_inbox(client: AsyncWebClient, session: CodeChannelSession) -> Non
         # the session back up.
         session.stopped = False
         messages, session.inbox = session.inbox, []
-        text = "\n\n".join(messages)
+        origin = ""
         if session.origin_context and not session.history:
-            text = (
+            origin = (
                 "This code channel was started from this conversation:\n"
-                f"{session.origin_context}\n\n{text}"
+                f"{session.origin_context}"
             )
             session.origin_context = None
 
         deps = AgentDeps(client=client, session=session)
-        paused = await _run(deps, partial(start_run, session.history, text, deps))
+        paused = await _run(
+            deps, partial(_start_turn, deps, session.history, origin, messages)
+        )
         if paused:
             return
 
@@ -210,12 +232,14 @@ async def answer_request(
     text: str,
     user_id: str,
     in_dm: bool,
+    files: Sequence[dict] = (),
 ) -> None:
     """Reply to a mention or direct message outside a code channel, or create one for it.
 
     A mention in a channel is answered in its thread. A direct message is answered
     where it was sent. The agent gets the conversation before the request, from
-    the thread or from the direct message, so it can follow along.
+    the thread or from the direct message, so it can follow along, and the files
+    shared with the request.
     """
     reply_ts = thread_ts or (None if in_dm else message_ts)
     if not text:
@@ -235,7 +259,8 @@ async def answer_request(
             earlier = await recent_context(client, channel_id, before_ts=message_ts)
         else:
             earlier = ""
-        prompt = f"<@{user_id}>: {text}"
+        shared = await read_files(client.token, files)
+        prompt = "\n\n".join(filter(None, [f"<@{user_id}>: {text}", shared.text]))
         if earlier:
             prompt = f"Earlier in this conversation:\n{earlier}\n\n{prompt}"
 
@@ -245,7 +270,7 @@ async def answer_request(
             message_ts=message_ts,
             thread_ts=reply_ts,
         )
-        reply = await run_request(prompt, deps)
+        reply = await run_request(prompt, deps, shared.media)
         # When the agent created a code channel, the work continues there.
         if deps.code_channel_id is None:
             await client.chat_postMessage(
@@ -313,14 +338,16 @@ async def run_turn(
     session: CodeChannelSession,
     text: str,
     user_id: str,
+    files: Sequence[dict] = (),
 ) -> None:
     """Run a message or slash command in a code channel as a turn and post the outcome.
 
     Mentions, plain messages, and slash commands all funnel through here. A
     message that arrives while a turn runs waits in the session's inbox, and
-    everything waiting runs together as the next turn.
+    everything waiting runs together as the next turn. The files shared with
+    each message are read when its turn starts.
     """
-    session.inbox.append(f"<@{user_id}>: {text}")
+    session.inbox.append(InboxMessage(text=f"<@{user_id}>: {text}", files=list(files)))
     if session.turn_lock.locked():
         # The running turn takes this message when it finishes.
         return

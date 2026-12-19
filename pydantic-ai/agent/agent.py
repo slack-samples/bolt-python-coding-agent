@@ -7,10 +7,12 @@ which returns the reply text, and `start_run` and `resume_run`, which return a
 """
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pydantic_ai import (
     Agent,
+    BinaryContent,
     DeferredToolRequests,
     ToolDenied,
     ToolOutput,
@@ -29,6 +31,7 @@ from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.models.openai import OpenAICompaction
 from pydantic_ai.usage import RunUsage
 
+from agent.files import SharedMedia
 from agent.guardrails import guardrails
 from agent.outcome import RunOutcome
 from agent.prompts import REQUEST_PROMPT, SYSTEM_PROMPT
@@ -196,16 +199,32 @@ async def _run(deps: AgentDeps, **run_args) -> RunOutcome:
     return _settle(run.result, deps)
 
 
-async def run_request(prompt: str, deps: RequestDeps) -> str | None:
+def _user_prompt(text: str, media: Sequence[SharedMedia]) -> str | list:
+    """A run's prompt: the text alone, or the shared images and PDFs before it."""
+    if not media:
+        return text
+    return [
+        *(BinaryContent(data=file.data, media_type=file.media_type) for file in media),
+        text,
+    ]
+
+
+async def run_request(
+    prompt: str, deps: RequestDeps, media: Sequence[SharedMedia] = ()
+) -> str | None:
     """Reply to a request outside a code channel, or create one for it via the tool."""
-    result = await request_agent.run(prompt, deps=deps)
+    result = await request_agent.run(_user_prompt(prompt, media), deps=deps)
     # Once the channel exists, the output is the tool's result, not a reply.
     return None if deps.code_channel_id else result.output
 
 
-async def start_run(history: list, text: str, deps: AgentDeps) -> RunOutcome:
+async def start_run(
+    history: list, text: str, deps: AgentDeps, media: Sequence[SharedMedia] = ()
+) -> RunOutcome:
     """Start an agent turn. May complete, or pause awaiting command approval."""
-    return await _run(deps, user_prompt=text, message_history=history)
+    return await _run(
+        deps, user_prompt=_user_prompt(text, media), message_history=history
+    )
 
 
 async def resume_run(paused: PausedRun, approved: bool, deps: AgentDeps) -> RunOutcome:

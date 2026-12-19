@@ -2,7 +2,7 @@ from unittest.mock import Mock, patch
 
 from agent.approvals import PendingApproval, pending_store
 from agent.outcome import RunOutcome
-from agent.sessions import CodeChannelSession, session_store
+from agent.sessions import CodeChannelSession, InboxMessage, session_store
 from listeners.events.agent_session_stopped import handle_agent_session_stopped
 from listeners.events.message import handle_message
 
@@ -21,7 +21,9 @@ class TestAgentSessionStopped:
         )
 
     async def test_stop_confirms_and_leaves_processing(self, client, context):
-        session = CodeChannelSession(channel_id="C_CODE", inbox=["<@U1>: queued"])
+        session = CodeChannelSession(
+            channel_id="C_CODE", inbox=[InboxMessage(text="<@U1>: queued")]
+        )
         session_store.put(session)
 
         await self.stop(client, context)
@@ -57,7 +59,7 @@ class TestAgentSessionStopped:
     async def test_stopped_turn_posts_nothing_more(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
 
-        async def stop_mid_run(_history, _text, _deps):
+        async def stop_mid_run(_history, _text, _deps, _media):
             await self.stop(client, context)
             return RunOutcome(final_output="Done.", history=[])
 
@@ -79,7 +81,7 @@ class TestAgentSessionStopped:
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
         texts = []
 
-        async def run(_history, text, _deps):
+        async def run(_history, text, _deps, _media):
             texts.append(text)
             if len(texts) == 1:
                 await self.stop(client, context)

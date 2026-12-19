@@ -1,10 +1,12 @@
 """Real agent runs with a scripted model, covering the seams where the turn code meets the SDK."""
 
+import base64
 from pathlib import Path
 from unittest.mock import patch
 
 import agent.agent as agents_module
 from agent.agent import resume_run, run_request, start_run
+from agent.files import SharedMedia
 from agent.sessions import AgentDeps, CodeChannelSession, RequestDeps
 from tests.fake_model import FakeModel, call, say
 
@@ -146,6 +148,40 @@ class TestRuns:
 
         assert deps.code_channel_id == "C_NEW"
         assert len(model.inputs) == 1
+
+    async def test_shared_images_and_pdfs_reach_the_model(self, client, tmp_path):
+        session = CodeChannelSession(channel_id="C_CODE", workdir=str(tmp_path))
+        deps = AgentDeps(client=client, session=session)
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+        pdf = "JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgNzIgNzJdPj5lbmRvYmoKdHJhaWxlcjw8L1Jvb3QgMSAwIFI+PgolJUVPRgo="
+        media = [
+            SharedMedia(
+                name="trace.png", media_type="image/png", data=base64.b64decode(png)
+            ),
+            SharedMedia(
+                name="design.pdf",
+                media_type="application/pdf",
+                data=base64.b64decode(pdf),
+            ),
+        ]
+
+        async with FakeModel(lambda _n: say("A failing test.")) as model:
+            outcome = await start_run([], "<@U123>: why does this fail?", deps, media)
+
+        assert outcome.final_output == "A failing test."
+        blocks = [
+            block
+            for message in model.inputs[0]
+            if isinstance(message["content"], list)
+            for block in message["content"]
+        ]
+        assert any(b["type"] == "image" and b["source"]["data"] == png for b in blocks)
+        assert any(
+            b["type"] == "document" and b["source"]["data"] == pdf for b in blocks
+        )
+        assert any(
+            b["type"] == "text" and "why does this fail?" in b["text"] for b in blocks
+        )
 
     async def test_file_tools_work_without_approval(self, client, tmp_path):
         session = CodeChannelSession(channel_id="C_CODE", workdir=str(tmp_path))

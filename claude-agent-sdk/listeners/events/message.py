@@ -33,6 +33,7 @@ async def handle_message(
             text=text.replace(mention, "").strip(),
             user_id=context.user_id,
             in_dm=True,
+            files=files,
         )
         return
 
@@ -42,4 +43,6 @@ async def handle_message(
     session = await find_session(client, channel_id)
     if session is None:
         return
-    await run_turn(client=client, session=session, text=text, user_id=context.user_id)
+    await run_turn(
+        client=client, session=session, text=text, user_id=context.user_id, files=files
+    )

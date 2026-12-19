@@ -1,9 +1,11 @@
+import base64
 from unittest.mock import patch
 
+from agent.files import SharedMedia
 from agent.outcome import RunOutcome
 from agent.sessions import CodeChannelSession, session_store
 from listeners.events.message import handle_message
-from tests.conftest import code_channel_info
+from tests.conftest import code_channel_info, file_download
 
 
 class TestMessage:
@@ -40,22 +42,39 @@ class TestMessage:
 
     async def test_file_shared_in_a_code_channel_runs_a_turn(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+        )
 
-        with patch(
-            "agent.turns.start_run", return_value=RunOutcome(history=[])
-        ) as start_run:
+        with (
+            patch("aiohttp.ClientSession.get", return_value=file_download(png)),
+            patch(
+                "agent.turns.start_run", return_value=RunOutcome(history=[])
+            ) as start_run,
+        ):
             await self.send(
                 client,
                 context,
                 "why does this fail?",
                 subtype="file_share",
-                files=[{"id": "F123", "name": "trace.png"}],
+                files=[
+                    {
+                        "id": "F123",
+                        "name": "trace.png",
+                        "mimetype": "image/png",
+                        "size": 69,
+                        "url_private": "https://files.slack.com/files-pri/T123-F123/trace.png",
+                    }
+                ],
             )
 
         assert (
             start_run.call_args.args[1]
             == "<@U123>: why does this fail?\n(attachment: trace.png)"
         )
+        assert start_run.call_args.args[3] == [
+            SharedMedia(name="trace.png", media_type="image/png", data=png)
+        ]
 
     async def test_file_shared_without_text_names_it(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
@@ -71,7 +90,10 @@ class TestMessage:
                 files=[{"id": "F123", "name": "trace.png"}],
             )
 
-        assert start_run.call_args.args[1] == "<@U123>: (attachment: trace.png)"
+        assert start_run.call_args.args[1] == (
+            "<@U123>: (attachment: trace.png)\n\n"
+            "(trace.png wasn't read: Slack didn't include a link to download it)"
+        )
 
     async def test_edited_message_runs_no_turn(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
@@ -100,7 +122,7 @@ class TestMessage:
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
         texts = []
 
-        async def run(_history, text, _deps):
+        async def run(_history, text, _deps, _media):
             texts.append(text)
             if len(texts) == 1:
                 # Two people follow up while the first turn is still running.
