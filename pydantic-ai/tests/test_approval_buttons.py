@@ -104,7 +104,7 @@ class TestApprovalButtons:
             )
             return RunOutcome(final_output="Tests pass.", history=HISTORY)
 
-        async def start(_history, text, _deps):
+        async def start(_history, text, _deps, _media):
             texts.append(text)
             return RunOutcome(final_output="Linted.", history=HISTORY)
 

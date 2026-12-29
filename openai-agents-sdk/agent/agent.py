@@ -6,7 +6,9 @@ which returns the reply text, and `start_run` and `resume_run`, which return a
 `RunOutcome`.
 """
 
+import base64
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from agents import (
@@ -22,6 +24,7 @@ from agents import (
     ToolsToFinalOutputResult,
 )
 
+from agent.files import SharedMedia
 from agent.outcome import RunOutcome
 from agent.prompts import REQUEST_PROMPT, SYSTEM_PROMPT
 from agent.sessions import AgentDeps, RequestDeps
@@ -155,17 +158,39 @@ def _out_of_turns(_data: RunErrorHandlerInput) -> RunErrorHandlerResult:
     )
 
 
-async def run_request(prompt: str, deps: RequestDeps) -> str | None:
+def _media_input(file: SharedMedia) -> dict:
+    """The input that gives the model a shared image or PDF as it is."""
+    data = f"data:{file.media_type};base64,{base64.b64encode(file.data).decode()}"
+    if file.media_type == "application/pdf":
+        return {"type": "input_file", "file_data": data, "filename": file.name}
+    return {"type": "input_image", "image_url": data, "detail": "auto"}
+
+
+def _user_message(text: str, media: Sequence[SharedMedia]) -> dict:
+    """The user message for a run: the text, with any shared images and PDFs before it."""
+    if not media:
+        return {"role": "user", "content": text}
+    content = [*map(_media_input, media), {"type": "input_text", "text": text}]
+    return {"role": "user", "content": content}
+
+
+async def run_request(
+    prompt: str, deps: RequestDeps, media: Sequence[SharedMedia] = ()
+) -> str | None:
     """Reply to a request outside a code channel, or create one for it via the tool."""
-    result = await Runner.run(request_agent, input=prompt, context=deps)
+    result = await Runner.run(
+        request_agent, input=[_user_message(prompt, media)], context=deps
+    )
     return result.final_output
 
 
-async def start_run(history: list, text: str, deps: AgentDeps) -> RunOutcome:
+async def start_run(
+    history: list, text: str, deps: AgentDeps, media: Sequence[SharedMedia] = ()
+) -> RunOutcome:
     """Start an agent turn. May complete, or pause awaiting command approval."""
     result = await Runner.run(
         agent,
-        input=history + [{"role": "user", "content": text}],
+        input=history + [_user_message(text, media)],
         context=deps,
         max_turns=MAX_TURNS,
         error_handlers={"max_turns": _out_of_turns},

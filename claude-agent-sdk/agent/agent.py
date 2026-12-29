@@ -6,6 +6,8 @@ which returns the reply text, and `start_run` and `resume_run`, which return a
 `RunOutcome`.
 """
 
+import base64
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
 from claude_agent_sdk import (
@@ -19,6 +21,7 @@ from claude_agent_sdk import (
     create_sdk_mcp_server,
 )
 
+from agent.files import SharedMedia
 from agent.guardrails import answer_unanswered, gate_tool_calls
 from agent.outcome import RunOutcome
 from agent.prompts import REQUEST_PROMPT, SYSTEM_PROMPT
@@ -139,10 +142,39 @@ def _options(
     )
 
 
+def _media_block(file: SharedMedia) -> dict:
+    """The block that gives the model a shared image or PDF as it is."""
+    source = {
+        "type": "base64",
+        "media_type": file.media_type,
+        "data": base64.b64encode(file.data).decode(),
+    }
+    if file.media_type == "application/pdf":
+        return {"type": "document", "source": source, "title": file.name}
+    return {"type": "image", "source": source}
+
+
+async def _user_message(text: str, media: Sequence[SharedMedia]) -> AsyncIterator[dict]:
+    """A run's prompt as a user message, with the shared images and PDFs before the text."""
+    yield {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [*map(_media_block, media), {"type": "text", "text": text}],
+        },
+        "parent_tool_use_id": None,
+    }
+
+
+def _prompted(text: str, media: Sequence[SharedMedia]) -> str | AsyncIterator[dict]:
+    """A run's prompt: the text alone, or a user message with the shared images and PDFs."""
+    return _user_message(text, media) if media else text
+
+
 async def _run(
     options: ClaudeAgentOptions,
     deps: AgentDeps | RequestDeps,
-    prompt: str | None,
+    prompt: str | AsyncIterator[dict] | None,
 ) -> ResultMessage:
     """Run the agent once and return its result.
 
@@ -204,20 +236,24 @@ def _settle(history: list, result: ResultMessage) -> RunOutcome:
     return RunOutcome(final_output=result.result, history=history)
 
 
-async def run_request(prompt: str, deps: RequestDeps) -> str | None:
+async def run_request(
+    prompt: str, deps: RequestDeps, media: Sequence[SharedMedia] = ()
+) -> str | None:
     """Reply to a request outside a code channel, or create one for it via the tool."""
-    result = await _run(_request_options(), deps, prompt)
+    result = await _run(_request_options(), deps, _prompted(prompt, media))
     if result.is_error:
         raise RuntimeError("; ".join(result.errors or []) or result.result)
     return result.result
 
 
-async def start_run(history: list, text: str, deps: AgentDeps) -> RunOutcome:
+async def start_run(
+    history: list, text: str, deps: AgentDeps, media: Sequence[SharedMedia] = ()
+) -> RunOutcome:
     """Start an agent turn. May complete, or pause awaiting command approval."""
     # A paused run that was stopped or replaced left its command waiting.
     waiting = history[-1].deferred_tool_use if history else None
     options = _options(history, unanswered=waiting.id if waiting else None)
-    result = await _run(options, deps, text)
+    result = await _run(options, deps, _prompted(text, media))
     return _settle(history, result)
 
 

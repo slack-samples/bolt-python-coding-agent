@@ -24,7 +24,11 @@ async def handle_app_mentioned(
     session = await find_session(client, channel_id)
     if session is not None:
         await run_turn(
-            client=client, session=session, text=text, user_id=context.user_id
+            client=client,
+            session=session,
+            text=text,
+            user_id=context.user_id,
+            files=files,
         )
         return
 
@@ -36,4 +40,5 @@ async def handle_app_mentioned(
         text=text,
         user_id=context.user_id,
         in_dm=False,
+        files=files,
     )

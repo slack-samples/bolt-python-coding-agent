@@ -1,10 +1,12 @@
+import base64
 from unittest.mock import patch
 
+from agent.files import SharedMedia
 from agent.outcome import RunOutcome
 from agent.sessions import CodeChannelSession, session_store
 from agent.tools import create_code_channel
 from listeners.events.app_mentioned import handle_app_mentioned
-from tests.conftest import code_channel_info
+from tests.conftest import code_channel_info, file_download
 from tests.test_tools import invoke
 
 
@@ -33,7 +35,7 @@ class TestAppMentioned:
         _, start_run = await self.mention_in_origin(
             client,
             context,
-            lambda _prompt, _deps: "It's a billing service.",
+            lambda _prompt, _deps, _media: "It's a billing service.",
             text="what does billing do?",
         )
 
@@ -56,7 +58,7 @@ class TestAppMentioned:
         run_request, _ = await self.mention_in_origin(
             client,
             context,
-            lambda _p, _d: "On it.",
+            lambda _p, _d, _m: "On it.",
             text="can you fix this?",
             thread_ts="0.5",
         )
@@ -69,7 +71,7 @@ class TestAppMentioned:
     async def test_creating_a_channel_leaves_the_first_turn_to_the_seeded_mention(
         self, client, context
     ):
-        async def create(_prompt, deps):
+        async def create(_prompt, deps, _media):
             await invoke(create_code_channel, deps, title="Fix login test")
 
         _, start_run = await self.mention_in_origin(client, context, create)
@@ -89,7 +91,7 @@ class TestAppMentioned:
         ]
 
     async def test_creating_a_channel_twice_points_to_it_once(self, client, context):
-        async def create_twice(_prompt, deps):
+        async def create_twice(_prompt, deps, _media):
             await invoke(create_code_channel, deps, title="Fix login test")
             await invoke(create_code_channel, deps, title="Fix the login test")
 
@@ -122,7 +124,41 @@ class TestAppMentioned:
                 client, context, "", files=[{"id": "F123", "name": "trace.png"}]
             )
 
-        assert start_run.call_args.args[1] == "<@U123>: (attachment: trace.png)"
+        assert start_run.call_args.args[1] == (
+            "<@U123>: (attachment: trace.png)\n\n"
+            "(trace.png wasn't read: Slack didn't include a link to download it)"
+        )
+
+    async def test_mention_outside_a_code_channel_gives_the_request_its_files(
+        self, client, context
+    ):
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+        )
+        file = {
+            "id": "F123",
+            "name": "trace.png",
+            "mimetype": "image/png",
+            "size": 69,
+            "url_private": "https://files.slack.com/files-pri/T123-F123/trace.png",
+        }
+
+        with patch("aiohttp.ClientSession.get", return_value=file_download(png)):
+            run_request, _ = await self.mention_in_origin(
+                client,
+                context,
+                lambda _p, _d, _m: "A null pointer.",
+                text="why does this fail?",
+                files=[file],
+            )
+
+        assert (
+            run_request.call_args.args[0]
+            == "<@U123>: why does this fail?\n(attachment: trace.png)"
+        )
+        assert run_request.call_args.args[2] == [
+            SharedMedia(name="trace.png", media_type="image/png", data=png)
+        ]
 
     async def test_failed_turn_in_a_code_channel_warns_top_level(self, client, context):
         session_store.put(CodeChannelSession(channel_id="C_CODE"))
